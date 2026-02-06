@@ -4,6 +4,22 @@ import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import toast from 'react-hot-toast'
 
+/**
+ * Basic HTML sanitizer — strips dangerous tags and event-handler attributes.
+ * For a white-label footer, only safe formatting tags are allowed.
+ */
+function sanitizeHtml(html: string): string {
+  // Remove <script>, <iframe>, <object>, <embed>, <form>, <style> tags + contents
+  let clean = html.replace(/<(script|iframe|object|embed|form|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+  // Remove self-closing variants
+  clean = clean.replace(/<(script|iframe|object|embed|form|style)\b[^>]*\/?>/gi, '')
+  // Remove all on* event handler attributes (onclick, onerror, etc.)
+  clean = clean.replace(/\s+on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+  // Remove javascript: URLs in href/src attributes
+  clean = clean.replace(/(href|src)\s*=\s*["']?\s*javascript\s*:/gi, '$1="')
+  return clean
+}
+
 export default function WhiteLabelPage() {
   const [config, setConfig] = useState<any>(null)
   const [loading, setLoading] = useState(true)
@@ -62,12 +78,18 @@ export default function WhiteLabelPage() {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) throw new Error('Not authenticated')
 
+      // Sanitize custom_footer: strip <script>, <iframe>, on* attributes
+      const sanitizedData = {
+        ...formData,
+        custom_footer: sanitizeHtml(formData.custom_footer),
+      }
+
       if (config) {
         // Update existing
         const { error } = await supabase
           .from('white_label_configs')
           .update({
-            ...formData,
+            ...sanitizedData,
             updated_at: new Date().toISOString()
           })
           .eq('user_id', user.id)
@@ -79,7 +101,7 @@ export default function WhiteLabelPage() {
           .from('white_label_configs')
           .insert({
             user_id: user.id,
-            ...formData
+            ...sanitizedData
           })
 
         if (error) throw error

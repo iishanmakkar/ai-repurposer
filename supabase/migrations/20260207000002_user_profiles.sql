@@ -9,6 +9,10 @@ CREATE TABLE IF NOT EXISTS user_profiles (
 
 ALTER TABLE user_profiles ENABLE ROW LEVEL SECURITY;
 
+-- Drop existing policies to avoid conflicts on re-run
+DROP POLICY IF EXISTS "Users can read own profile" ON user_profiles;
+DROP POLICY IF EXISTS "Service role can manage profiles" ON user_profiles;
+
 -- Users can read their own profile
 CREATE POLICY "Users can read own profile"
   ON user_profiles

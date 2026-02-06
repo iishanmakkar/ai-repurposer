@@ -26,6 +26,8 @@ export async function POST(request: NextRequest) {
 
   // Parse body once up front so we can reference it in the catch block
   let body: { videoId?: string; youtubeUrl?: string } = {}
+  // Declare supabase outside try so the catch block can reuse it
+  let supabase: Awaited<ReturnType<typeof createServerSupabaseClient>> | null = null
 
   try {
     body = await request.json()
@@ -34,7 +36,7 @@ export async function POST(request: NextRequest) {
     // ---------------------------------
     // AUTH
     // ---------------------------------
-    const supabase = await createServerSupabaseClient()
+    supabase = await createServerSupabaseClient()
     const {
       data: { user },
     } = await supabase.auth.getUser()
@@ -287,9 +289,8 @@ export async function POST(request: NextRequest) {
     console.error('Video processing error:', error)
 
     // Use the body parsed at the top — no second request.json() call
-    if (body.videoId) {
+    if (body.videoId && supabase) {
       try {
-        const supabase = await createServerSupabaseClient()
         await supabase
           .from('videos')
           .update({ status: 'failed' })

@@ -153,7 +153,7 @@ BEGIN
 END $$;
 
 -- -------------------------------------------------------
--- api_usage: users can read their own API usage
+-- api_usage: users can read their own API usage (via api_keys join)
 -- -------------------------------------------------------
 DO $$
 BEGIN
@@ -165,6 +165,12 @@ BEGIN
     CREATE POLICY "Users can read own API usage"
       ON api_usage
       FOR SELECT
-      USING (auth.uid() = user_id);
+      USING (
+        EXISTS (
+          SELECT 1 FROM api_keys
+          WHERE api_keys.id = api_usage.api_key_id
+            AND api_keys.user_id = auth.uid()
+        )
+      );
   END IF;
 END $$;

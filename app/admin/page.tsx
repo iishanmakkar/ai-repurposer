@@ -45,25 +45,21 @@ export default function AdminPage() {
   }
 
   async function loadStats() {
-    const { count: userCount } = await supabase
-      .from('user_credits')
-      .select('*', { count: 'exact', head: true })
-
-    const { count: videoCount } = await supabase
-      .from('videos')
-      .select('*', { count: 'exact', head: true })
-
-    const { count: paidCount } = await supabase
-      .from('user_credits')
-      .select('*', { count: 'exact', head: true })
-      .neq('plan', 'free')
-
-    setStats({
-      totalUsers: userCount || 0,
-      totalVideos: videoCount || 0,
-      activeSubscriptions: paidCount || 0,
-      revenue: (paidCount || 0) * 999,
-    })
+    try {
+      const response = await fetch('/api/admin/stats')
+      if (!response.ok) {
+        throw new Error('Failed to load stats')
+      }
+      const data = await response.json()
+      setStats({
+        totalUsers: data.totalUsers,
+        totalVideos: data.totalVideos,
+        activeSubscriptions: data.activeSubscriptions,
+        revenue: data.revenue,
+      })
+    } catch (error) {
+      console.error('Failed to load admin stats:', error)
+    }
     setLoading(false)
   }
 

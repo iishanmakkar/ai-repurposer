@@ -36,12 +36,14 @@ export default function TeamMembers({ teamId }: TeamMembersProps) {
     if (!confirm('Remove this member from the team?')) return
 
     try {
-      const { error } = await supabase
-        .from('team_members')
-        .delete()
-        .eq('id', memberId)
+      const response = await fetch('/api/teams/members', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId, teamId }),
+      })
 
-      if (error) throw error
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error)
 
       toast.success('Member removed')
       loadMembers()
@@ -52,12 +54,14 @@ export default function TeamMembers({ teamId }: TeamMembersProps) {
 
   async function updateRole(memberId: string, newRole: string) {
     try {
-      const { error } = await supabase
-        .from('team_members')
-        .update({ role: newRole })
-        .eq('id', memberId)
+      const response = await fetch('/api/teams/members', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId, teamId, role: newRole }),
+      })
 
-      if (error) throw error
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error)
 
       toast.success('Role updated')
       loadMembers()

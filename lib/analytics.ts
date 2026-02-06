@@ -1,6 +1,15 @@
-import { supabase } from './supabase'
-
 type SupabaseClient = { from: (table: string) => any; auth: { getUser: () => any } }
+
+/**
+ * Lazily imports the browser Supabase client. This avoids pulling in
+ * `@/lib/supabase` at the module top-level, which would break if this
+ * file is ever imported from a server-only context (Route Handlers,
+ * Server Components) that cannot resolve the browser client.
+ */
+async function getBrowserClient(): Promise<SupabaseClient> {
+  const { supabase } = await import('./supabase')
+  return supabase as unknown as SupabaseClient
+}
 
 /**
  * Tracks an analytics event.
@@ -19,7 +28,7 @@ export async function trackEvent(
   options?: { supabaseClient?: SupabaseClient; userId?: string }
 ) {
   try {
-    const client = (options?.supabaseClient ?? supabase) as SupabaseClient
+    const client = options?.supabaseClient ?? await getBrowserClient()
     let userId = options?.userId
 
     if (!userId) {
@@ -41,7 +50,8 @@ export async function trackEvent(
 }
 
 export async function getDailyStats(userId: string, days: number = 30) {
-  const { data } = await supabase
+  const client = await getBrowserClient()
+  const { data } = await client
     .from('analytics_daily')
     .select('*')
     .eq('user_id', userId)
@@ -52,36 +62,40 @@ export async function getDailyStats(userId: string, days: number = 30) {
 }
 
 export async function getUserAnalytics(userId: string) {
+  const client = await getBrowserClient()
+
   // Get total stats
-  const { count: totalVideos } = await supabase
+  const { count: totalVideos } = await client
     .from('videos')
     .select('*', { count: 'exact', head: true })
     .eq('user_id', userId)
 
-  const { count: totalClips } = await supabase
-    .from('clips')
-    .select('*', { count: 'exact', head: true })
-    .in('video_id', await (async () => {
-      const { data } = await supabase
-        .from('videos')
-        .select('id')
-        .eq('user_id', userId)
-      return (data || []).map((v: { id: string }) => v.id)
-    })())
+  const { data: userVideos } = await client
+    .from('videos')
+    .select('id')
+    .eq('user_id', userId)
+  const videoIds = (userVideos || []).map((v: { id: string }) => v.id)
+
+  const { count: totalClips } = videoIds.length > 0
+    ? await client
+        .from('clips')
+        .select('*', { count: 'exact', head: true })
+        .in('video_id', videoIds)
+    : { count: 0 }
 
   // Get this month stats
   const startOfMonth = new Date()
   startOfMonth.setDate(1)
   startOfMonth.setHours(0, 0, 0, 0)
 
-  const { count: monthVideos } = await supabase
+  const { count: monthVideos } = await client
     .from('videos')
     .select('*', { count: 'exact', head: true })
     .eq('user_id', userId)
     .gte('created_at', startOfMonth.toISOString())
 
   // Get recent activity
-  const { data: recentVideos } = await supabase
+  const { data: recentVideos } = await client
     .from('videos')
     .select('id, title, status, created_at')
     .eq('user_id', userId)

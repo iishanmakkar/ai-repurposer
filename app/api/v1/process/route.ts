@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { validateApiKey } from '@/lib/api-keys'
-import { createServerSupabaseClient, createAdminSupabaseClient } from '@/lib/supabase-server'
+import { createAdminSupabaseClient } from '@/lib/supabase-server'
 import { ratelimit } from '@/lib/ratelimit'
 import { getVideoInfo, downloadAudio, cleanupFile } from '@/lib/ai/youtube'
 import { transcribeAudio } from '@/lib/ai/deepgram'
@@ -10,7 +10,7 @@ import {
   generateVideoSummary,
   generateTLDR,
 } from '@/lib/ai/groq'
-import { isValidYoutubeUrl } from '@/lib/validation'
+import { isValidYoutubeUrl, isValidWebhookUrl } from '@/lib/validation'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
@@ -67,10 +67,19 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Check + atomically decrement user credits
-    const supabase = await createServerSupabaseClient()
+    if (webhook_url && !isValidWebhookUrl(webhook_url)) {
+      return NextResponse.json(
+        { error: 'Invalid webhook URL. Must be HTTPS and point to a public address.' },
+        { status: 400 }
+      )
+    }
 
-    const { data: credits } = await supabase
+    // Use admin client for ALL DB operations — V1 API authenticates via
+    // API key, not cookies, so createServerSupabaseClient() would have no
+    // user session and all RLS-protected queries would fail/return empty.
+
+    // Check + atomically decrement user credits
+    const { data: credits } = await adminClient
       .from('user_credits')
       .select('videos_remaining')
       .eq('user_id', keyData.user_id)
@@ -83,7 +92,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { error: decrementError } = await supabase.rpc(
+    const { error: decrementError } = await adminClient.rpc(
       'decrement_credits',
       { p_user_id: keyData.user_id, p_amount: 1 }
     )
@@ -96,7 +105,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Create video record
-    const { data: video, error: videoError } = await supabase
+    const { data: video, error: videoError } = await adminClient
       .from('videos')
       .insert({
         user_id: keyData.user_id,
@@ -109,19 +118,20 @@ export async function POST(request: NextRequest) {
     if (videoError) throw videoError
 
     // Track API usage
-    await supabase.from('api_usage').insert({
+    await adminClient.from('api_usage').insert({
       api_key_id: keyData.id,
       endpoint: '/v1/process',
     })
 
     // Process inline (awaited) — not fire-and-forget
-    processVideoInline(supabase, video.id, youtube_url, webhook_url).catch(
+    processVideoInline(adminClient, video.id, youtube_url, keyData.user_id, webhook_url).catch(
       async (err) => {
         console.error(`V1 API processing failed for ${video.id}:`, err)
-        await supabase
+        await adminClient
           .from('videos')
           .update({ status: 'failed' })
           .eq('id', video.id)
+          .eq('user_id', keyData.user_id)
       }
     )
 
@@ -171,10 +181,8 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const supabase = await createServerSupabaseClient()
-
-    // Ownership enforced by user_id filter
-    const { data: video } = await supabase
+    // Use admin client — V1 API has no cookie session
+    const { data: video } = await adminClient
       .from('videos')
       .select('*, clips(*), social_posts(*)')
       .eq('id', videoId)
@@ -199,9 +207,10 @@ export async function GET(request: NextRequest) {
 
 // Inline video processing
 async function processVideoInline(
-  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  supabase: ReturnType<typeof createAdminSupabaseClient>,
   videoId: string,
   youtubeUrl: string,
+  userId: string,
   webhookUrl?: string
 ) {
   let audioFilePath: string | null = null
@@ -213,6 +222,7 @@ async function processVideoInline(
       .from('videos')
       .update({ title: videoInfo.title })
       .eq('id', videoId)
+      .eq('user_id', userId)
 
     const uniqueSuffix = crypto.randomBytes(8).toString('hex')
     audioFilePath = path.join(
@@ -241,6 +251,7 @@ async function processVideoInline(
       .from('videos')
       .update({ transcript })
       .eq('id', videoId)
+      .eq('user_id', userId)
 
     const viralMoments = await findViralMoments(transcript)
 
@@ -285,6 +296,7 @@ async function processVideoInline(
       .from('videos')
       .update({ summary, tldr, status: 'completed' })
       .eq('id', videoId)
+      .eq('user_id', userId)
 
     if (audioFilePath) cleanupFile(audioFilePath)
 

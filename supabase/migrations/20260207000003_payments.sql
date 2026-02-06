@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS payments (
 
 ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
 
+-- Drop existing policies to avoid conflicts on re-run
+DROP POLICY IF EXISTS "Users can read own payments" ON payments;
+DROP POLICY IF EXISTS "Service role can insert payments" ON payments;
+
 -- Users can read their own payments
 CREATE POLICY "Users can read own payments"
   ON payments
@@ -25,5 +29,5 @@ CREATE POLICY "Service role can insert payments"
   FOR INSERT
   WITH CHECK (auth.jwt() ->> 'role' = 'service_role');
 
-CREATE INDEX idx_payments_user_id ON payments(user_id);
-CREATE INDEX idx_payments_razorpay_order ON payments(razorpay_order_id);
+CREATE INDEX IF NOT EXISTS idx_payments_user_id ON payments(user_id);
+CREATE INDEX IF NOT EXISTS idx_payments_razorpay_order ON payments(razorpay_order_id);
